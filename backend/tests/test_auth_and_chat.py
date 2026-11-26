@@ -15,6 +15,7 @@ from app.db.base import Base
 from app.db.session import get_db
 from app.main import app
 from app.services.tutor import InvalidTutorResponseError
+from app.schemas.tutor import TutorReply
 
 
 def test_register_login_and_conversation_ownership(monkeypatch):
@@ -27,7 +28,15 @@ def test_register_login_and_conversation_ownership(monkeypatch):
             yield session
 
     app.dependency_overrides[get_db] = test_db
-    monkeypatch.setattr(conversations, "answer_question", lambda history, question: "A C variable stores a value.")
+    monkeypatch.setattr(conversations, "answer_question", lambda history, question: TutorReply.model_validate({
+        "answer": "A C variable stores a value.",
+        "follow_up_question": "What value does x hold?",
+        "visualizations": [
+            {"type": "bar_chart", "title": "Build stages", "unit": "ms", "points": [{"label": "Compile", "value": 50}, {"label": "Link", "value": 30}]},
+            {"type": "line_chart", "title": "Build time by run", "unit": "ms", "points": [{"label": "Run 1", "value": 90}, {"label": "Run 2", "value": 80}]},
+            {"type": "table", "title": "Variable example", "columns": ["Expression", "Meaning"], "rows": [["x", "Stored value"]]},
+        ],
+    }))
 
     @asynccontextmanager
     async def no_lifespan(_app):
@@ -55,8 +64,11 @@ def test_register_login_and_conversation_ownership(monkeypatch):
                 json={"content": "What is a variable?"},
             )
             assert reply.status_code == 201
-            assert reply.json()["answer"]["content"] == "A C variable stores a value."
-            assert len(client.get(f"/api/conversations/{conversation_id}", headers=alice_headers).json()["messages"]) == 2
+            assert reply.json()["answer"]["content"] == "A C variable stores a value.\n\nWhat value does x hold?"
+            assert [visual["type"] for visual in reply.json()["answer"]["visualizations"]] == ["bar_chart", "line_chart", "table"]
+            saved_messages = client.get(f"/api/conversations/{conversation_id}", headers=alice_headers).json()["messages"]
+            assert len(saved_messages) == 2
+            assert saved_messages[1]["visualizations"] == reply.json()["answer"]["visualizations"]
 
             def invalid_answer(_history, _question):
                 raise InvalidTutorResponseError("The tutor returned an invalid answer. Please try again.")

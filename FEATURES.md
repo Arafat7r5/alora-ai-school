@@ -15,11 +15,10 @@ Update this file whenever a feature is added. Keep the list tied to working code
 | Optional LangSmith tracing for prompts, latency, and token usage | `.env.example` → `compose.yaml` → `backend/app/services/tutor.py` |
 | Postgres storage and local Docker startup | `backend/app/db/session.py`, `compose.yaml` |
 
-## Suggested next steps (not built yet)
+## Step 2 — structured visual replies (present)
 
-1. **Prompt and model experiments:** compare teaching styles with small evaluations.
-2. **RAG:** upload or seed trusted C learning material, retrieve relevant passages, and show citations.
-3. **LangGraph:** add explicit teaching steps such as explain → quiz → assess, with persisted state.
-4. **Tools and Deep Agents:** add bounded tools (for example a C code runner in a sandbox) and only then explore more autonomous workflows.
-
-The order is intentional: each step should remain usable and readable before the next tool is introduced.
+| Feature | Where to follow it |
+| --- | --- |
+| AI replies can include validated bar charts, line charts, and tables | `backend/app/schemas/tutor.py` → `backend/app/services/tutor.py` |
+| Visualization data is saved with the conversation and returned by the API | `backend/app/models/message.py` → `backend/app/api/routes/conversations.py` |
+| React renders colored charts and comparison tables | `frontend/src/components/TutorVisualization.jsx` |

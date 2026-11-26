@@ -1,6 +1,6 @@
 # Alora: learn AI application tools by building a C tutor
 
-This repository is a growing classroom project. Each step adds one working feature, and [`FEATURES.md`](FEATURES.md) records what exists and what comes next. Start learning from [`docs/step-01-follow-the-code.md`](docs/step-01-follow-the-code.md).
+This repository is a growing classroom project. Each step adds one working feature, and [`FEATURES.md`](FEATURES.md) records what exists. Start learning from [`docs/step-01-follow-the-code.md`](docs/step-01-follow-the-code.md), then follow [structured charts and tables](docs/step-02-structured-visualizations.md).
 
 ## Run the app
 
@@ -34,7 +34,7 @@ backend/app/
   api/router.py               /api router registration
   api/routes/                 auth, conversation, health endpoints
   schemas/                    Pydantic request and response models
-  schemas/tutor.py             validated AI reply fields
+  schemas/tutor.py             validated AI reply and visualization shapes
   models/                     SQLAlchemy User, Conversation, Message tables
   core/config.py              environment settings
   core/security.py            password hashing and JWT validation
@@ -46,11 +46,12 @@ frontend/src/
   api.js                     all HTTP calls
   components/AuthScreen.jsx  registration and sign in
   components/ChatScreen.jsx  conversation UI
+  components/TutorVisualization.jsx  bar charts, line charts, and tables
   styles.css                 Tailwind and small custom styles
 ```
 
 ## Current boundaries
 
-This first step uses one model call. It has no agent, graph, tool calling, retrieval, or file upload yet. Database tables are created automatically on API startup to keep this lesson small; a later step should introduce migrations before changing the schema. JWTs live in browser session storage and expire after 24 hours. This is a learning starter, not a production authentication design.
+The tutor still uses one model call. It has no agent, graph, tool calling, retrieval, or file upload yet. Database tables are created automatically on API startup; an existing message table gains a nullable JSON visualization column when the API starts. A dedicated migration system should replace this classroom upgrade before further schema changes. JWTs live in browser session storage and expire after 24 hours. This is a learning starter, not a production authentication design.
 
-The tutor receives the latest 12 messages in a conversation. Its structured response must contain a nonblank answer and one short follow-up question. Invalid or failed AI calls store neither the question nor an answer, so you can retry them.
+The tutor receives the latest 12 messages in a conversation. Its structured response must contain a nonblank answer, one short follow-up question, and a list of zero to three validated bar charts, line charts, or tables. Charts use numbers supplied by the student or calculated from those numbers; the tutor must not invent measurements. The API stores visualization data separately from the answer text, so it survives a reload. Invalid or failed AI calls store neither the question nor an answer, so you can retry them.

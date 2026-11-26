@@ -60,7 +60,7 @@ def send_message(
     history = list(db.scalars(select(Message).where(Message.conversation_id == conversation_id).order_by(Message.id.desc()).limit(12)))
     history.reverse()
     try:
-        answer = answer_question(history, question)
+        reply = answer_question(history, question)
     except TutorUnavailableError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except InvalidTutorResponseError as exc:
@@ -69,7 +69,12 @@ def send_message(
         raise HTTPException(status_code=502, detail="The AI provider could not answer. Please try again.") from exc
 
     user_message = Message(conversation_id=conversation_id, role="user", content=question)
-    assistant_message = Message(conversation_id=conversation_id, role="assistant", content=answer)
+    assistant_message = Message(
+        conversation_id=conversation_id,
+        role="assistant",
+        content=f"{reply.answer}\n\n{reply.follow_up_question}",
+        visualizations=[item.model_dump(mode="json") for item in reply.visualizations],
+    )
     db.add_all([user_message, assistant_message])
     if conversation.title == "New conversation":
         conversation.title = question[:100]

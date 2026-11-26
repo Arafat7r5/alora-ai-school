@@ -2,6 +2,8 @@ from datetime import datetime
 
 from pydantic import BaseModel, Field
 
+from app.schemas.tutor import Visualization
+
 
 class ConversationResponse(BaseModel):
     id: int
@@ -15,6 +17,7 @@ class MessageResponse(BaseModel):
     id: int
     role: str
     content: str
+    visualizations: list[Visualization] | None = None
     created_at: datetime
 
     model_config = {"from_attributes": True}
