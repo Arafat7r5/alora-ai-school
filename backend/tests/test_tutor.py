@@ -1,12 +1,52 @@
+import json
 import os
 from types import SimpleNamespace
 
 import pytest
+from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+from langchain_core.messages import AIMessage
 
 os.environ.setdefault("DATABASE_URL", "sqlite://")
 
 from app.services import tutor
 from app.schemas.tutor import TutorReply
+
+
+def stub_streaming_model(monkeypatch, reply_json: str):
+    # GenericFakeChatModel streams its message back a few characters at a time, like a real model.
+    fake = GenericFakeChatModel(messages=iter([AIMessage(content=reply_json)]))
+    monkeypatch.setattr(tutor, "build_model", lambda: fake)
+
+
+def test_stream_answer_yields_answer_pieces_then_validated_reply(monkeypatch):
+    stub_streaming_model(monkeypatch, json.dumps({
+        "answer": "A pointer stores the address of another variable.",
+        "follow_up_question": "What does *p read?",
+        "visualizations": [],
+    }))
+
+    items = list(tutor.stream_answer([], "What is a pointer?"))
+    pieces, reply = items[:-1], items[-1]
+
+    assert len(pieces) > 1, "the answer should arrive in several pieces"
+    assert all(isinstance(piece, str) for piece in pieces)
+    assert "".join(pieces) == "A pointer stores the address of another variable."
+    assert isinstance(reply, TutorReply)
+    assert reply.follow_up_question == "What does *p read?"
+
+
+def test_stream_answer_rejects_invalid_reply_after_streaming(monkeypatch):
+    stub_streaming_model(monkeypatch, json.dumps({"answer": "Pointers hold addresses.", "follow_up_question": "No question mark", "visualizations": []}))
+
+    with pytest.raises(tutor.InvalidTutorResponseError):
+        list(tutor.stream_answer([], "What is a pointer?"))
+
+
+def test_stream_answer_needs_api_key_before_streaming(monkeypatch):
+    monkeypatch.setattr(tutor, "get_settings", lambda: SimpleNamespace(openai_api_key="", openai_model="gpt-4.1-mini"))
+
+    with pytest.raises(tutor.TutorUnavailableError):
+        tutor.stream_answer([], "What is a pointer?")
 
 
 def stub_model(monkeypatch, result):

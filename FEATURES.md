@@ -22,3 +22,12 @@ Update this file whenever a feature is added. Keep the list tied to working code
 | AI replies can include validated bar charts, line charts, and tables | `backend/app/schemas/tutor.py` → `backend/app/services/tutor.py` |
 | Visualization data is saved with the conversation and returned by the API | `backend/app/models/message.py` → `backend/app/api/routes/conversations.py` |
 | React renders colored charts and comparison tables | `frontend/src/components/TutorVisualization.jsx` |
+
+## Step 3 — streaming replies (present)
+
+| Feature | Where to follow it |
+| --- | --- |
+| LangChain streams the structured reply; `JsonOutputParser` extracts the growing `answer` text | `backend/app/services/tutor.py` (`stream_answer`) |
+| Server-Sent Events endpoint: `delta` events, then `done` with the saved messages, or `error` | `backend/app/api/routes/conversations.py` (`stream_message`) |
+| Browser reads the SSE stream from a `POST` with `fetch` and appends text as it arrives | `frontend/src/api.js` (`streamMessage`) → `frontend/src/components/ChatScreen.jsx` |
+| Stop button cancels the request; an unfinished reply is not saved | `frontend/src/components/ChatScreen.jsx` |

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
-import { ArrowUp, BookOpen, Braces, ChevronRight, CircleHelp, LogOut, Menu, MessageSquare, Plus, Sparkles, X } from 'lucide-react'
+import { ArrowUp, BookOpen, Braces, ChevronRight, CircleHelp, LogOut, Menu, MessageSquare, Plus, Sparkles, Square, X } from 'lucide-react'
 import { api } from '../api.js'
 import TutorVisualization from './TutorVisualization.jsx'
 
@@ -9,6 +9,13 @@ const PROMPTS = [
   { icon: '02', title: 'Understand pointers', question: 'Explain pointers in C like I am a beginner.' },
   { icon: '03', title: 'Practice with loops', question: 'Teach me for loops in C and give me a small exercise.' },
 ]
+
+const PENDING_QUESTION = 'pending-question'
+const STREAMING_ANSWER = 'streaming-answer'
+
+function isTemporary(message) {
+  return message.id === PENDING_QUESTION || message.id === STREAMING_ANSWER
+}
 
 export default function ChatScreen({ token, user, onSignOut }) {
   const [conversations, setConversations] = useState([])
@@ -21,6 +28,9 @@ export default function ChatScreen({ token, user, onSignOut }) {
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const bottomRef = useRef(null)
   const activeIdRef = useRef(null)
+  const abortRef = useRef(null)
+
+  useEffect(() => () => abortRef.current?.abort(), [])
 
   useEffect(() => {
     let cancelled = false
@@ -74,18 +84,34 @@ export default function ChatScreen({ token, user, onSignOut }) {
         setActiveId(id)
         setConversations((items) => [conversation, ...items])
       }
-      const optimistic = { id: `pending-${Date.now()}`, role: 'user', content: question }
-      setMessages((items) => [...items, optimistic])
-      const reply = await api.sendMessage(token, id, question)
-      setMessages((items) => [...items.filter((item) => item.id !== optimistic.id), reply.question, reply.answer])
+      // Show the question and an empty answer bubble right away; the bubble fills in as text streams.
+      setMessages((items) => [
+        ...items,
+        { id: PENDING_QUESTION, role: 'user', content: question },
+        { id: STREAMING_ANSWER, role: 'assistant', content: '' },
+      ])
+      const controller = new AbortController()
+      abortRef.current = controller
+      const reply = await api.streamMessage(token, id, question, {
+        signal: controller.signal,
+        onDelta: (text) => setMessages((items) => items.map((item) => item.id === STREAMING_ANSWER ? { ...item, content: item.content + text } : item)),
+      })
+      // The saved messages include the follow-up question and charts, so they replace the temporary ones.
+      setMessages((items) => [...items.filter((item) => !isTemporary(item)), reply.question, reply.answer])
       setConversations((items) => items.map((item) => item.id === id && item.title === 'New conversation' ? { ...item, title: question.slice(0, 100) } : item))
     } catch (err) {
-      setMessages((items) => items.filter((item) => !String(item.id).startsWith('pending-')))
+      // Nothing is saved unless the reply finishes, so remove the partial answer and give the question back.
+      setMessages((items) => items.filter((item) => !isTemporary(item)))
       setDraft(question)
-      setError(err.message)
+      if (err.name !== 'AbortError') setError(err.message)
     } finally {
+      abortRef.current = null
       setBusy(false)
     }
+  }
+
+  function stop() {
+    abortRef.current?.abort()
   }
 
   function submit(event) {
@@ -119,12 +145,12 @@ export default function ChatScreen({ token, user, onSignOut }) {
             {messages.length === 0 && !loading ? (
               <div className="pt-7 sm:pt-16"><div className="mb-6 flex h-14 w-14 items-center justify-center rounded-2xl bg-[#e9f2e6] text-[#5b9167]"><Sparkles size={25} /></div><div className="eyebrow"><span className="eyebrow-line" /> LEARN ONE QUESTION AT A TIME</div><h1 className="mt-4 text-4xl font-semibold tracking-[-0.05em] text-[#223d2d] sm:text-5xl">Hello, curious mind<span className="text-[#78ad80]">.</span></h1><p className="mt-4 max-w-xl text-base leading-7 text-[#7b8b7f]">I'm your C programming tutor. No question is too small. Pick a starting point or ask what’s on your mind.</p><div className="mt-12 grid gap-3 sm:grid-cols-3">{PROMPTS.map((prompt) => <button key={prompt.icon} onClick={() => send(prompt.question)} className="prompt-card text-left"><div className="mb-8 text-xs font-semibold text-[#94b399]">{prompt.icon} / EXPLORE</div><div className="font-semibold text-[#36513d]">{prompt.title}</div><div className="mt-2 flex items-center justify-between text-xs text-[#8c9c8f]"><span>Ask Alora</span><ChevronRight size={15} /></div></button>)}</div></div>
             ) : (
-              <div className="space-y-8 pb-6">{messages.map((message) => <div key={message.id} className={`flex gap-4 ${message.role === 'user' ? 'justify-end' : ''}`}>{message.role === 'assistant' && <div className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-[#e3efe3] text-[#4f9065]"><Sparkles size={16} /></div>}<div className={message.role === 'user' ? 'user-bubble' : 'assistant-bubble'}>{message.role === 'assistant' ? <><ReactMarkdown>{message.content}</ReactMarkdown>{message.visualizations?.map((visual, index) => <TutorVisualization key={`${visual.type}-${index}`} visual={visual} />)}</> : message.content}</div></div>)}{busy && <div className="flex gap-4"><div className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-[#e3efe3] text-[#4f9065]"><Sparkles size={16} /></div><div className="text-sm text-[#8fa092]">Thinking through your question…</div></div>}<div ref={bottomRef} /></div>
+              <div className="space-y-8 pb-6">{messages.filter((message) => message.id !== STREAMING_ANSWER || message.content).map((message) => <div key={message.id} className={`flex gap-4 ${message.role === 'user' ? 'justify-end' : ''}`}>{message.role === 'assistant' && <div className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-[#e3efe3] text-[#4f9065]"><Sparkles size={16} /></div>}<div className={message.role === 'user' ? 'user-bubble' : 'assistant-bubble'}>{message.role === 'assistant' ? <><ReactMarkdown>{message.content}</ReactMarkdown>{message.visualizations?.map((visual, index) => <TutorVisualization key={`${visual.type}-${index}`} visual={visual} />)}</> : message.content}</div></div>)}{busy && !messages.some((message) => message.id === STREAMING_ANSWER && message.content) && <div className="flex gap-4"><div className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-[#e3efe3] text-[#4f9065]"><Sparkles size={16} /></div><div className="text-sm text-[#8fa092]">Thinking through your question…</div></div>}<div ref={bottomRef} /></div>
             )}
           </div>
         </div>
 
-        <div className="shrink-0 px-4 pb-5 pt-3 sm:px-8"><div className="mx-auto max-w-[780px]">{error && <div role="alert" className="mb-3 flex items-start gap-2 rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700"><CircleHelp size={17} className="mt-0.5 shrink-0" />{error}</div>}<form onSubmit={submit} className="composer flex items-end gap-3"><textarea value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); send() } }} placeholder="Ask a question about C…" rows={1} maxLength={4000} className="max-h-40 min-h-7 flex-1 resize-none bg-transparent py-1 outline-none placeholder:text-[#a4b0a5]" aria-label="Your question" /><button disabled={busy || !draft.trim()} aria-label="Send message" className="send-button" type="submit"><ArrowUp size={19} /></button></form><p className="mt-3 text-center text-[11px] text-[#a3aea4]">Alora can make mistakes. Check code before using it in a project.</p></div></div>
+        <div className="shrink-0 px-4 pb-5 pt-3 sm:px-8"><div className="mx-auto max-w-[780px]">{error && <div role="alert" className="mb-3 flex items-start gap-2 rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700"><CircleHelp size={17} className="mt-0.5 shrink-0" />{error}</div>}<form onSubmit={submit} className="composer flex items-end gap-3"><textarea value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); send() } }} placeholder="Ask a question about C…" rows={1} maxLength={4000} className="max-h-40 min-h-7 flex-1 resize-none bg-transparent py-1 outline-none placeholder:text-[#a4b0a5]" aria-label="Your question" />{busy ? <button onClick={stop} aria-label="Stop answering" title="Stop answering" className="send-button" type="button"><Square size={15} fill="currentColor" /></button> : <button disabled={!draft.trim()} aria-label="Send message" className="send-button" type="submit"><ArrowUp size={19} /></button>}</form><p className="mt-3 text-center text-[11px] text-[#a3aea4]">Alora can make mistakes. Check code before using it in a project.</p></div></div>
       </main>
     </div>
   )

@@ -1,3 +1,4 @@
+import json
 import os
 from contextlib import asynccontextmanager
 
@@ -87,6 +88,62 @@ def test_register_login_and_conversation_ownership(monkeypatch):
             assert client.get(f"/api/conversations/{conversation_id}", headers=bob_headers).status_code == 404
             assert client.post(f"/api/conversations/{conversation_id}/messages", headers=bob_headers, json={"content": "Hi"}).status_code == 404
             assert client.get("/api/conversations", headers=bob_headers).json() == []
+    finally:
+        app.dependency_overrides.clear()
+        engine.dispose()
+
+
+def parse_sse(body: str) -> list[tuple[str, dict]]:
+    events = []
+    for block in body.strip().split("\n\n"):
+        lines = dict(line.split(": ", 1) for line in block.splitlines())
+        events.append((lines["event"], json.loads(lines["data"])))
+    return events
+
+
+def test_streamed_reply_is_sent_in_pieces_and_saved(monkeypatch):
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    session_factory = sessionmaker(bind=engine, class_=Session)
+
+    def test_db():
+        with session_factory() as session:
+            yield session
+
+    @asynccontextmanager
+    async def no_lifespan(_app):
+        yield
+
+    app.dependency_overrides[get_db] = test_db
+    monkeypatch.setattr(app.router, "lifespan_context", no_lifespan)
+    reply = TutorReply.model_validate({"answer": "A C variable stores a value.", "follow_up_question": "What value does x hold?", "visualizations": []})
+    monkeypatch.setattr(conversations, "stream_answer", lambda history, question: iter(["A C variable ", "stores a value.", reply]))
+
+    try:
+        with TestClient(app) as client:
+            token = client.post("/api/auth/register", json={"email": "carol@example.com", "password": "correct-horse-3"}).json()["access_token"]
+            headers = {"Authorization": f"Bearer {token}"}
+            conversation_id = client.post("/api/conversations", headers=headers).json()["id"]
+
+            response = client.post(f"/api/conversations/{conversation_id}/messages/stream", headers=headers, json={"content": "What is a variable?"})
+            assert response.status_code == 200
+            assert response.headers["content-type"].startswith("text/event-stream")
+            events = parse_sse(response.text)
+            assert events[:2] == [("delta", {"text": "A C variable "}), ("delta", {"text": "stores a value."})]
+            assert events[-1][0] == "done"
+            assert events[-1][1]["answer"]["content"] == "A C variable stores a value.\n\nWhat value does x hold?"
+            assert len(client.get(f"/api/conversations/{conversation_id}", headers=headers).json()["messages"]) == 2
+
+            def broken_stream(_history, _question):
+                yield "Partial text"
+                raise InvalidTutorResponseError("The tutor returned an invalid answer. Please try again.")
+
+            monkeypatch.setattr(conversations, "stream_answer", broken_stream)
+            failed = client.post(f"/api/conversations/{conversation_id}/messages/stream", headers=headers, json={"content": "Explain pointers"})
+            assert parse_sse(failed.text)[-1] == ("error", {"detail": "The tutor returned an invalid answer. Please try again."})
+            assert len(client.get(f"/api/conversations/{conversation_id}", headers=headers).json()["messages"]) == 2
+
+            assert client.post(f"/api/conversations/{conversation_id}/messages/stream", headers=headers, json={"content": "   "}).status_code == 422
     finally:
         app.dependency_overrides.clear()
         engine.dispose()
